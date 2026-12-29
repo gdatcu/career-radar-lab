@@ -990,11 +990,13 @@ var TERMS=[
 (function(){
   var sec=document.getElementById('drill'), clock=document.getElementById('clock');
   var start=document.getElementById('dStart'), done=document.getElementById('dDone'), copy=document.getElementById('dCopy');
-  var total=15*60, left=total, timer=null, scores={};
+  var total=15*60, left=total, timer=null, scores={}, deadline=0;
   function fmt(t){var m=Math.floor(t/60), s=t%60; return (m<10?'0':'')+m+':'+(s<10?'0':'')+s;}
-  function tick(){ left--; clock.textContent=fmt(Math.max(left,0)); if(left<=120) clock.classList.add('low'); if(left<=0) finish(true); }
+  // Counts down from a fixed deadline, so the clock stays right even when the tab is in the background.
+  function tick(){ if(!timer) return; left=Math.max(0,Math.ceil((deadline-Date.now())/1000)); clock.textContent=fmt(left); if(left<=120) clock.classList.add('low'); if(left<=0) finish(true); }
+  document.addEventListener('visibilitychange',tick);
   function finish(timeUp){
-    if(timer){clearInterval(timer);timer=null;}
+    if(timer){left=Math.max(0,Math.ceil((deadline-Date.now())/1000));clearInterval(timer);timer=null;}
     sec.classList.add('drill-done');
     sec.querySelectorAll('textarea').forEach(function(t){t.readOnly=true;});
     done.disabled=true; start.disabled=true; start.textContent='Finished';
@@ -1003,7 +1005,7 @@ var TERMS=[
   }
   start.addEventListener('click',function(){
     sec.classList.remove('locked'); start.disabled=true; done.disabled=false; copy.disabled=false;
-    start.textContent='Running…'; timer=setInterval(tick,1000);
+    start.textContent='Running…'; deadline=Date.now()+total*1000; timer=setInterval(tick,250);
     sec.querySelector('textarea').focus();
   });
   done.addEventListener('click',function(){finish(false);});
