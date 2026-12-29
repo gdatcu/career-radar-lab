@@ -8,6 +8,7 @@ Interactive lessons for my Career Radar & Lab practice: QA / Test Automation, Ja
 
 | Lesson | Track | Link |
 |---|---|---|
+| Virtual threads, Java 21 → 25 | Java · prepares Lab #02 | [open](https://gdatcu.github.io/career-radar-lab/lessons/java-virtual-threads/) |
 | LLM evals from zero, plus the eval-gate challenge | QA · Lab #01 | [open](https://gdatcu.github.io/career-radar-lab/lessons/lab01-llm-eval-gate/) |
 
 ## Structure
