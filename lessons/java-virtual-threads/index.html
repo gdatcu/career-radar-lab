@@ -741,7 +741,7 @@ Response handle() <span class="k">throws</span> InterruptedException {
   <ul>
     <li>Where does the semaphore's <code>release()</code> go so a failing call doesn't leak a permit?</li>
     <li>Your timing assertion must not be flaky on a slow CI runner. What bound will you pick, and why?</li>
-    <li>If supplier B is the slowest and limited to 50, what is the theoretical minimum batch time? Use Little's Law.</li>
+    <li>Supplier B is no slower than the others, but it accepts only 50 calls at once. What is the theoretical minimum batch time? Use Little's Law.</li>
   </ul>
   <div class="dl">
     <div>
