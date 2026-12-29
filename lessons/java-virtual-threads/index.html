@@ -10,11 +10,11 @@
 </head>
 <body>
 <header class="top">
-  <p class="crumb"><a href="../../" style="color:inherit">Career Radar &amp; Lab · all lessons</a> · Java track · prepares Lab #02 · about 45 min</p>
+  <p class="crumb"><a href="../../" style="color:inherit">Career Radar &amp; Lab · all lessons</a> · Java track · Lab #02 · lesson about 45 min · drill 15 min · lab about 2 h</p>
   <h1>A blocked virtual thread costs you a few kilobytes of heap, not an OS thread</h1>
   <p class="lede">Virtual threads let you keep writing plain blocking Java (one request, one thread) and still handle tens of thousands of concurrent calls. This page builds the mental model from zero: where the idea came from, every term you need, what happens under the hood when a thread blocks, where it breaks (pinning), what Java 24 and 25 changed, and how you prove all of it with tests.</p>
   <nav class="toc" aria-label="Chapters">
-    <a href="#predict">0 Predict</a><a href="#history">1 History</a><a href="#why">2 Why it matters</a><a href="#glossary">3 Glossary</a><a href="#mount">4 Mounting</a><a href="#throughput">5 Throughput</a><a href="#pinning">6 Pinning</a><a href="#java25">7 Java 25</a><a href="#testing">8 Testing</a><a href="#interview">9 Interview</a><a href="#quiz">10 Quiz</a><a href="#challenge">11 Challenge</a>
+    <a href="#predict">0 Predict</a><a href="#history">1 History</a><a href="#why">2 Why it matters</a><a href="#glossary">3 Glossary</a><a href="#mount">4 Mounting</a><a href="#throughput">5 Throughput</a><a href="#pinning">6 Pinning</a><a href="#java25">7 Java 25</a><a href="#testing">8 Testing</a><a href="#interview">9 Interview</a><a href="#drill">10 Drill</a><a href="#quiz">11 Quiz</a><a href="#challenge">12 Lab #02</a>
   </nav>
 </header>
 <style>
@@ -152,6 +152,25 @@ details{border:1px solid var(--page-rule);padding:10px 14px;margin:8px 0;max-wid
 details summary{cursor:pointer;font-weight:600}
 details[open]{background:var(--page-panel)}
 ol.tasks li{margin:6px 0}
+/* drill */
+.drillbar{position:sticky;top:0;z-index:5;background:var(--page-paper);border-bottom:2px solid var(--page-ink);padding:10px 0;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.clock{font-family:var(--page-mono);font-size:34px;font-weight:600;font-variant-numeric:tabular-nums;min-width:110px}
+.clock.low{color:var(--page-fail)}
+.part{border-top:1px solid var(--page-rule);padding:18px 0}
+.part h3{margin:0 0 4px}
+.part .meta{font-family:var(--page-mono);font-size:12px;color:var(--page-muted)}
+.part textarea{width:100%;min-height:120px;font:14px/1.5 var(--page-mono);padding:10px;border:1px solid var(--page-rule);border-radius:3px;resize:vertical}
+.part textarea[readonly]{background:var(--page-panel)}
+.rubric{display:none;margin-top:12px;border-left:4px solid var(--page-ink);background:var(--page-panel);padding:12px 16px}
+.drill-done .rubric{display:block}
+.rubric table{font-size:13.5px}
+.rubric td:first-child{font-family:var(--page-mono);font-weight:600;white-space:nowrap}
+.scorebtns{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;align-items:center}
+.locked .drillbody{opacity:.35;pointer-events:none;user-select:none}
+.verdict{font-size:20px;font-weight:700;margin:6px 0}
+.dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:center;border:2px solid var(--page-ink);padding:18px 20px;margin:18px 0}
+.dl a.primary{text-decoration:none;display:inline-block}
+@media (max-width:760px){.dl{grid-template-columns:1fr}}
 footer{margin-top:40px;font-size:13px;color:var(--page-muted)}
 @media (max-width:760px){
   .cols,.calc,.models,.lanes{grid-template-columns:1fr}
@@ -545,9 +564,147 @@ Response handle() <span class="k">throws</span> InterruptedException {
   <details><summary>6. We enabled <code>spring.threads.virtual.enabled</code> and p99 got worse. Where do you look?</summary><p>Downstream saturation (DB pool exhausted because more requests now reach it), pinning (JFR), CPU-bound endpoints that gained nothing, large ThreadLocal caches increasing GC, and missing timeouts. Compare a load test before and after; don't guess.</p></details>
 </section>
 
-<!-- 10 QUIZ -->
+<!-- 10 DRILL -->
+<section id="drill" class="locked">
+  <p class="step">10 · interview drill · 15 minutes</p>
+  <h2>Fifteen minutes, four parts, scored 1–4 like a real technical interview</h2>
+  <p>This is the format of a senior Java slot: a code review, a production incident, a design question and rapid fire. Type your answers as you would say them out loud. When the clock stops, your answers lock and the scoring guide for each part appears; score yourself honestly. What earns a 4 is how far you think through the scenarios and trade-offs, not a perfect final answer.</p>
+  <div class="drillbar">
+    <span class="clock" id="clock">15:00</span>
+    <button class="primary" id="dStart">Start the drill</button>
+    <button class="ghost" id="dDone" disabled>I'm done, show the scoring</button>
+    <button class="ghost" id="dCopy" disabled>Copy my answers</button>
+    <span class="small" id="dHint">Suggested split: A 6 min · B 4 min · C 3 min · D 2 min</span>
+  </div>
+  <div class="drillbody">
+
+  <div class="part" data-part="A">
+    <p class="meta">PART A · CODE REVIEW · about 6 min</p>
+    <h3>This service runs on Java 21 in production. List every problem you see, why it matters, and the fix</h3>
+<pre><code>@Service
+<span class="k">public class</span> QuoteService {
+    <span class="k">private static final</span> ThreadLocal&lt;ObjectMapper&gt; MAPPER = ThreadLocal.withInitial(ObjectMapper::<span class="k">new</span>);
+    <span class="k">private final</span> ExecutorService pool =
+            Executors.newFixedThreadPool(50, Thread.ofVirtual().factory());   <span class="c">// "partner allows 50 calls"</span>
+    <span class="k">private final</span> HttpClient http = HttpClient.newHttpClient();
+    <span class="k">private final</span> Map&lt;String, Quote&gt; cache = <span class="k">new</span> HashMap&lt;&gt;();
+
+    <span class="k">public</span> List&lt;Quote&gt; quotes(List&lt;String&gt; ids) <span class="k">throws</span> Exception {
+        List&lt;Future&lt;Quote&gt;&gt; futures = <span class="k">new</span> ArrayList&lt;&gt;();
+        <span class="k">for</span> (String id : ids) futures.add(pool.submit(() -&gt; fetch(id)));
+        List&lt;Quote&gt; out = <span class="k">new</span> ArrayList&lt;&gt;();
+        <span class="k">for</span> (Future&lt;Quote&gt; f : futures) out.add(f.get());
+        <span class="k">return</span> out;
+    }
+
+    <span class="k">private synchronized</span> Quote fetch(String id) <span class="k">throws</span> Exception {
+        <span class="k">if</span> (cache.containsKey(id)) <span class="k">return</span> cache.get(id);
+        HttpRequest req = HttpRequest.newBuilder(URI.create("https://partner.example/q/" + id)).build();
+        String body = http.send(req, BodyHandlers.ofString()).body();
+        Quote q = MAPPER.get().readValue(body, Quote.<span class="k">class</span>);
+        cache.put(id, q);
+        <span class="k">return</span> q;
+    }
+}</code></pre>
+    <textarea aria-label="Part A answer" placeholder="1. …&#10;2. …"></textarea>
+    <div class="rubric">
+      <p><b>What a strong answer finds</b> (roughly in order of impact):</p>
+      <ol>
+        <li><b><code>synchronized</code> on <code>fetch</code> serialises every call.</b> One monitor for the whole service, so only one HTTP call runs at a time, on any JDK. This is the bug most candidates miss.</li>
+        <li><b>Blocking HTTP inside <code>synchronized</code> pins the carrier on Java 21</b> (fixed in 24 by JEP 491). Fix: no lock around I/O; <code>ReentrantLock</code> if a lock is needed on 21.</li>
+        <li><b>Virtual threads pooled as a limiter.</b> Use <code>newVirtualThreadPerTaskExecutor()</code> plus a <code>Semaphore(50)</code> around the partner call.</li>
+        <li><b><code>ThreadLocal&lt;ObjectMapper&gt;</code>:</b> one mapper per virtual thread. A configured <code>ObjectMapper</code> is thread-safe: share one <code>static final</code> instance.</li>
+        <li><b>No timeouts:</b> no <code>connectTimeout</code>, no request <code>timeout</code>, <code>f.get()</code> without a limit. One slow partner call hangs the request.</li>
+        <li><b>Error handling:</b> the first failed <code>f.get()</code> throws away every other result; no partial result, no retry policy, the <code>ExecutionException</code> isn't unwrapped.</li>
+        <li><b>The cache:</b> unbounded <code>HashMap</code>, no expiry. Once you remove the lock it isn't thread-safe either; <code>ConcurrentHashMap</code>, but <code>computeIfAbsent</code> with a blocking call holds a bin lock, so a real cache (Caffeine) or a per-key future is better. Duplicate ids are fetched twice.</li>
+        <li>Minor: the executor is never shut down; <code>throws Exception</code> leaks everything to callers.</li>
+      </ol>
+      <table><tbody>
+        <tr><td>4</td><td>Finds #1 and #2 and explains the difference, plus #3 to #5, with concrete fixes and a trade-off (for example cache vs. freshness).</td></tr>
+        <tr><td>3</td><td>Finds pinning, the pool and ThreadLocal, plus one of timeouts / error handling. Misses that the lock serialises everything.</td></tr>
+        <tr><td>2</td><td>Two or three issues, generic fixes ("use async", "add try/catch").</td></tr>
+        <tr><td>1</td><td>One issue or less, or a wrong claim such as "virtual threads make synchronized safe on 21".</td></tr>
+      </tbody></table>
+      <div class="scorebtns" data-for="A"><span class="small">Your score:</span></div>
+    </div>
+  </div>
+
+  <div class="part" data-part="B">
+    <p class="meta">PART B · PRODUCTION INCIDENT · about 4 min</p>
+    <h3>A team set <code>spring.threads.virtual.enabled=true</code> on Java 25. The load test showed 3× the throughput, but in production p99 latency jumps within minutes and the logs fill with:</h3>
+<pre><code>HikariPool-1 - Connection is not available, request timed out after 30000ms.</code></pre>
+    <p>CPU is at 35%. What is happening, how do you confirm it, and what do you change?</p>
+    <textarea aria-label="Part B answer"></textarea>
+    <div class="rubric">
+      <p><b>What a strong answer covers:</b></p>
+      <ul>
+        <li><b>Cause:</b> the bottleneck moved. Before, Tomcat's 200 platform threads limited how many requests reached the database. Now every request gets a virtual thread, so thousands wait for a small HikariCP pool (default maximum 10 connections, default connection timeout 30 s). The database pool is the new limit; virtual threads didn't create capacity, they removed the queue that hid it.</li>
+        <li><b>Confirm with data:</b> Hikari metrics (active, idle and pending connections, for example through Actuator and Micrometer), a thread dump showing many virtual threads parked in the pool's <code>getConnection</code>, database-side connection and query stats. Rule out pinning with JFR as a second step.</li>
+        <li><b>Fix:</b> limit concurrency at the edge (a <code>Semaphore</code> or bulkhead in front of database work), size the pool to what the database can serve rather than to the request count, fail fast with a short connection timeout, fix slow queries. Don't just raise the pool to 1,000.</li>
+        <li><b>Prevent:</b> a load test that ramps past the old thread limit, with the pool's pending-connections metric on the dashboard and an alert.</li>
+      </ul>
+      <table><tbody>
+        <tr><td>4</td><td>Explains the moved bottleneck and why the load test missed it, names concrete metrics or a thread dump, gives a layered fix and warns against just raising the pool.</td></tr>
+        <tr><td>3</td><td>Identifies pool exhaustion and a sensible fix, but thin on how to confirm it.</td></tr>
+        <tr><td>2</td><td>"Increase the pool size" or "turn virtual threads off" without the reason.</td></tr>
+        <tr><td>1</td><td>Blames pinning or garbage collection without evidence, or has no plan.</td></tr>
+      </tbody></table>
+      <div class="scorebtns" data-for="B"><span class="small">Your score:</span></div>
+    </div>
+  </div>
+
+  <div class="part" data-part="C">
+    <p class="meta">PART C · DESIGN · about 3 min</p>
+    <h3>Every log line must carry the tenant id, across three parallel downstream calls, without adding a method parameter. Java 25. How? What changes if the calls run on an <code>ExecutorService</code> instead of a <code>StructuredTaskScope</code>?</h3>
+    <textarea aria-label="Part C answer"></textarea>
+    <div class="rubric">
+      <p><b>What a strong answer covers:</b></p>
+      <ul>
+        <li><b><code>ScopedValue</code></b> (final in Java 25): bind the tenant id once at the entry point; it's immutable and unbound automatically when the scope ends.</li>
+        <li><b>The catch:</b> subtasks forked in a <code>StructuredTaskScope</code> inherit the binding; tasks submitted to an <code>ExecutorService</code> don't. With an executor, capture the value and bind it again inside each task, or pass it explicitly.</li>
+        <li><b>Logging:</b> SLF4J's MDC is thread-local, so it doesn't follow work onto new threads either; copy it into each task or bridge the scoped value into the MDC at the start of each task.</li>
+        <li><b>Why not <code>ThreadLocal</code>:</b> mutable, leaks without <code>remove()</code>, and one copy per virtual thread. <code>InheritableThreadLocal</code> copies on thread creation, which costs memory with millions of threads.</li>
+        <li><b>Proof:</b> a test that runs two requests in parallel and asserts each log entry carries only its own id.</li>
+      </ul>
+      <table><tbody>
+        <tr><td>4</td><td>ScopedValue plus the executor-vs-scope inheritance difference, the MDC caveat, and how to test it.</td></tr>
+        <tr><td>3</td><td>ScopedValue and inheritance, but no MDC or testing.</td></tr>
+        <tr><td>2</td><td>ThreadLocal or MDC only, unaware it doesn't reach new threads.</td></tr>
+        <tr><td>1</td><td>"Pass it as a parameter" (breaks the constraint) or a static mutable field.</td></tr>
+      </tbody></table>
+      <div class="scorebtns" data-for="C"><span class="small">Your score:</span></div>
+    </div>
+  </div>
+
+  <div class="part" data-part="D">
+    <p class="meta">PART D · RAPID FIRE · about 2 min · one line each</p>
+    <h3>1) How many carrier threads by default? 2) Two things that still pin on JDK 25. 3) The JFR event for pinning and its default threshold. 4) Is a virtual thread a daemon thread, and does <code>setPriority</code> work on it?</h3>
+    <textarea aria-label="Part D answer" placeholder="1)&#10;2)&#10;3)&#10;4)"></textarea>
+    <div class="rubric">
+      <ol>
+        <li>One per available processor (the scheduler's parallelism, tunable with <code>jdk.virtualThreadScheduler.parallelism</code>).</li>
+        <li>Blocking while a native frame or foreign-function call is on the stack; blocking during class loading or initialization. (Some file I/O captures the carrier, and the scheduler compensates by adding carriers.)</li>
+        <li><code>jdk.VirtualThreadPinned</code>, 20 ms.</li>
+        <li>Always a daemon thread; the priority is fixed and <code>setPriority</code> has no effect.</li>
+      </ol>
+      <table><tbody>
+        <tr><td>4</td><td>4 of 4 correct.</td></tr><tr><td>3</td><td>3 correct.</td></tr><tr><td>2</td><td>2 correct.</td></tr><tr><td>1</td><td>1 or none.</td></tr>
+      </tbody></table>
+      <div class="scorebtns" data-for="D"><span class="small">Your score:</span></div>
+    </div>
+  </div>
+
+  <div class="rubric" id="dResult" style="border-left-color:var(--page-accent)">
+    <p class="small" style="margin:0">Your result</p>
+    <p class="verdict" id="dVerdict">Score each part to see your result.</p>
+    <p class="small">Same 1–4 scale per competency as a technical-interview feedback form. Average 3.5+ is a strong senior answer, 3.0–3.4 a solid hire, 2.0–2.9 a borderline answer with clear gaps, below 2.0 a no-hire for this topic. Paste your answers into the chat with your coach for an independent score.</p>
+  </div>
+  </div>
+</section>
+
+<!-- 11 QUIZ -->
 <section id="quiz">
-  <p class="step">10 · self-check</p>
+  <p class="step">11 · self-check</p>
   <h2>Ten questions. Aim for 8 before you start Lab #02</h2>
   <div id="quizBox"></div>
   <p class="score" id="score">Score: 0 / 10</p>
@@ -555,7 +712,7 @@ Response handle() <span class="k">throws</span> InterruptedException {
 
 <!-- 11 CHALLENGE -->
 <section id="challenge">
-  <p class="step">11 · the challenge (preview of Lab #02)</p>
+  <p class="step">12 · Lab #02 · the challenge and starter project</p>
   <h2>Build a supplier price aggregator that uses virtual threads, respects limits, and proves it with tests</h2>
   <p><b>Scenario.</b> A shop asks 3 suppliers for a price for each of 1,000 products. Each supplier call takes 100–400 ms (simulated). Supplier B allows at most 50 concurrent calls. Every log line must carry the request ID. The current version uses a fixed pool of 20 threads and takes far too long.</p>
   <h3>Tasks, harder step by step</h3>
@@ -564,14 +721,15 @@ Response handle() <span class="k">throws</span> InterruptedException {
     <li><b>Core 1.</b> Implement the aggregator on virtual threads, returning the cheapest price per product.</li>
     <li><b>Core 2.</b> Enforce supplier B's limit of 50 with a <code>Semaphore</code>; prove it with a max-in-flight test.</li>
     <li><b>Core 3.</b> Propagate the request ID with a <code>ScopedValue</code> and assert it appears in every log record.</li>
-    <li><b>Core 4.</b> Add a JFR-based test asserting zero <code>jdk.VirtualThreadPinned</code> events during a run.</li>
+    <li><b>Core 4.</b> Build a JFR probe for <code>jdk.VirtualThreadPinned</code>, prove it can see pinning with a canary, then prove a full batch has zero events. The starter hides one pinning trap for you to find.</li>
     <li><b>Optional stretch.</b> Rewrite the per-product fan-out with <code>StructuredTaskScope</code> (preview) and cancel any supplier that misses a 300 ms deadline.</li>
   </ol>
   <h3>Acceptance criteria</h3>
   <ul>
     <li><code>mvn test</code> passes on JDK 25 (Windows), with tests for every core task.</li>
-    <li>The batch finishes at least 10× faster than the fixed-pool baseline in your measurement.</li>
+    <li>The benchmark is at least 5× faster than the fixed-pool baseline, and the README explains how close you got to the theoretical minimum.</li>
     <li>Max concurrent calls to supplier B never exceed 50, under a test that would catch 51.</li>
+    <li>Zero pinning events in a full batch, and a canary test proving the probe can fail.</li>
     <li>No <code>ThreadLocal</code> in production code; no pooled virtual threads.</li>
     <li>A short README section explains one trade-off you made.</li>
   </ul>
@@ -581,7 +739,19 @@ Response handle() <span class="k">throws</span> InterruptedException {
     <li>Your timing assertion must not be flaky on a slow CI runner. What bound will you pick, and why?</li>
     <li>If supplier B is the slowest and limited to 50, what is the theoretical minimum batch time? Use Little's Law.</li>
   </ul>
-  <div class="callout"><p>The runnable starter project (Maven, JDK 25, JUnit 5, skeleton with TODOs and acceptance tests) comes with Lab #02. Solutions are never published on this site.</p></div>
+  <div class="dl">
+    <div>
+      <h3 style="margin:0 0 4px">Starter project: <code>lab02-price-aggregator</code></h3>
+      <p style="margin:0" class="small">Maven · JDK 25 · JUnit 5.14 · 24 files · given supplier simulator and baseline, TODO skeletons for every core task, acceptance tests for each, a benchmark and a GitHub Actions workflow. Most tests are red when you start; your job is to turn them green without editing them.</p>
+    </div>
+    <a class="primary" href="lab02-price-aggregator-starter.zip" download>Download the ZIP</a>
+  </div>
+<pre><code><span class="c"># PowerShell, after unzipping</span>
+cd lab02-price-aggregator
+mvn test                                          <span class="c"># see what's red</span>
+mvn test -Dtest=Core1VirtualThreadAggregatorTest  <span class="c"># one task at a time</span>
+mvn test -Dtest=BenchmarkTest -Dbenchmark=true    <span class="c"># the real-latency measurement, about 40 s</span></code></pre>
+  <p class="small">Solutions are never published on this site. The README in the ZIP has the full task list, the results table and the three questions to answer.</p>
 </section>
 
 <footer>Sources: OpenJDK JEP 444, 491, 505, 506 and 525; Oracle Java 21 and 25 documentation; Netflix Tech Blog (July 2024) via InfoQ; InfoQ "Virtual Threads after JDK 24" (2026). The throughput chart is a teaching model, not a benchmark. Lesson examples use fictional data.</footer>
@@ -815,7 +985,60 @@ var TERMS=[
   render('21');
 })();
 
-// ---------- 10 quiz ----------
+
+// ---------- 10 drill ----------
+(function(){
+  var sec=document.getElementById('drill'), clock=document.getElementById('clock');
+  var start=document.getElementById('dStart'), done=document.getElementById('dDone'), copy=document.getElementById('dCopy');
+  var total=15*60, left=total, timer=null, scores={};
+  function fmt(t){var m=Math.floor(t/60), s=t%60; return (m<10?'0':'')+m+':'+(s<10?'0':'')+s;}
+  function tick(){ left--; clock.textContent=fmt(Math.max(left,0)); if(left<=120) clock.classList.add('low'); if(left<=0) finish(true); }
+  function finish(timeUp){
+    if(timer){clearInterval(timer);timer=null;}
+    sec.classList.add('drill-done');
+    sec.querySelectorAll('textarea').forEach(function(t){t.readOnly=true;});
+    done.disabled=true; start.disabled=true; start.textContent='Finished';
+    var used=total-Math.max(left,0);
+    document.getElementById('dHint').textContent=(timeUp?'Time is up. ':'Finished in '+fmt(used)+'. ')+'Score each part with the guide under it.';
+  }
+  start.addEventListener('click',function(){
+    sec.classList.remove('locked'); start.disabled=true; done.disabled=false; copy.disabled=false;
+    start.textContent='Running…'; timer=setInterval(tick,1000);
+    sec.querySelector('textarea').focus();
+  });
+  done.addEventListener('click',function(){finish(false);});
+  function fallback(t){var ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');copied();}catch(e){}document.body.removeChild(ta);}
+  function copied(){copy.textContent='Copied';setTimeout(function(){copy.textContent='Copy my answers';},1500);}
+  copy.addEventListener('click',function(){
+    var txt='Virtual threads interview drill · time used '+fmt(total-Math.max(left,0))+'\n';
+    sec.querySelectorAll('.part').forEach(function(p){
+      txt+='\n--- Part '+p.dataset.part+' ---\n'+(p.querySelector('textarea').value.trim()||'(no answer)')+'\n';
+      if(scores[p.dataset.part]) txt+='Self-score: '+scores[p.dataset.part]+'/4\n';
+    });
+    if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(txt).then(copied,function(){fallback(txt);});} else fallback(txt);
+  });
+  sec.querySelectorAll('.scorebtns').forEach(function(box){
+    [1,2,3,4].forEach(function(n){
+      var b=document.createElement('button'); b.type='button'; b.className='pick'; b.textContent=n; b.setAttribute('aria-pressed','false');
+      b.addEventListener('click',function(){
+        box.querySelectorAll('button').forEach(function(x){x.setAttribute('aria-pressed','false');});
+        b.setAttribute('aria-pressed','true'); scores[box.dataset.for]=n; verdict();
+      });
+      box.appendChild(b);
+    });
+  });
+  function verdict(){
+    var parts=['A','B','C','D'], got=parts.filter(function(p){return scores[p];});
+    var v=document.getElementById('dVerdict');
+    if(got.length<4){ v.textContent=got.length+' of 4 parts scored.'; return; }
+    var avg=(scores.A+scores.B+scores.C+scores.D)/4, label;
+    if(avg>=3.5) label='Strong: senior-level answer'; else if(avg>=3) label='Solid: hire level'; else if(avg>=2) label='Borderline: clear gaps, reread chapters 4 to 7'; else label='Not yet: redo the lesson, then retry the drill';
+    var low=parts.filter(function(p){return scores[p]<=2;});
+    v.textContent='Average '+avg.toFixed(2)+' / 4 · '+label+(low.length?' · weakest: part '+low.join(', '):'');
+  }
+})();
+
+// ---------- 11 quiz ----------
 (function(){
   var Q=[
     ['Which workload gains the most from switching to virtual threads?',['Image resizing that uses 100% CPU per request','A REST service that waits ~300 ms on a database per request','A batch job running one big matrix multiplication'],1,'Virtual threads make waiting cheap. CPU-bound work has nothing to overlap.'],
