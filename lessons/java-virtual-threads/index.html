@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Interactive lesson: Java virtual threads from zero, Java 21 to 25. History, glossary, mounting, throughput, pinning before and after JDK 24, ScopedValue, structured concurrency, testing and interview prep.">
+<title>Lesson · Java track · Virtual threads, Java 21 → 25</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+<header class="top">
+  <p class="crumb"><a href="../../" style="color:inherit">Career Radar &amp; Lab · all lessons</a> · Java track · prepares Lab #02 · about 45 min</p>
+  <h1>A blocked virtual thread costs you a few kilobytes of heap, not an OS thread</h1>
+  <p class="lede">Virtual threads let you keep writing plain blocking Java (one request, one thread) and still handle tens of thousands of concurrent calls. This page builds the mental model from zero: where the idea came from, every term you need, what happens under the hood when a thread blocks, where it breaks (pinning), what Java 24 and 25 changed, and how you prove all of it with tests.</p>
+  <nav class="toc" aria-label="Chapters">
+    <a href="#predict">0 Predict</a><a href="#history">1 History</a><a href="#why">2 Why it matters</a><a href="#glossary">3 Glossary</a><a href="#mount">4 Mounting</a><a href="#throughput">5 Throughput</a><a href="#pinning">6 Pinning</a><a href="#java25">7 Java 25</a><a href="#testing">8 Testing</a><a href="#interview">9 Interview</a><a href="#quiz">10 Quiz</a><a href="#challenge">11 Challenge</a>
+  </nav>
+</header>
+<style>
+:root{
+  --page-ink:#1d2330; --page-ink-2:#4a5263; --page-muted:#8a90a0;
+  --page-paper:#ffffff; --page-panel:#f3f4f2; --page-rule:#dcdedb;
+  --page-accent:#2d55c8; --page-accent-bg:#e9eefb;
+  --page-pass:#1f7a4d; --page-pass-bg:#e6f2ec; --page-fail:#c43d1c; --page-fail-bg:#fbeae4;
+  --page-sans:'IBM Plex Sans','Segoe UI',system-ui,sans-serif;
+  --page-mono:'IBM Plex Mono',Consolas,'Courier New',monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--page-paper);color:var(--page-ink);font-family:var(--page-sans);line-height:1.55}
+body{max-width:1040px;margin:0 auto;padding:32px 24px 80px}
+a{color:var(--page-accent)}
+.top{border-bottom:3px solid var(--page-ink);padding-bottom:20px;margin-bottom:8px}
+.crumb{font-family:var(--page-mono);font-size:13px;color:var(--page-ink-2);margin:0 0 12px}
+h1{font-size:clamp(28px,4.6vw,48px);line-height:1.08;margin:0 0 16px;letter-spacing:-.02em;max-width:22ch}
+.lede{font-size:18px;color:var(--page-ink-2);max-width:66ch;margin:0 0 18px}
+.toc{display:flex;flex-wrap:wrap;gap:6px 14px;font-family:var(--page-mono);font-size:13px}
+.toc a{color:var(--page-ink-2);text-decoration:none;border-bottom:1px solid var(--page-rule)}
+.toc a:hover{color:var(--page-ink);border-color:var(--page-ink)}
+section{padding:40px 0 16px;border-bottom:1px solid var(--page-rule)}
+h2{font-size:clamp(21px,2.8vw,28px);line-height:1.2;margin:0 0 10px;letter-spacing:-.01em;max-width:34ch}
+h3{font-size:17px;margin:22px 0 6px}
+.step{font-family:var(--page-mono);font-size:13px;color:var(--page-muted);margin:0 0 6px}
+p,li{max-width:70ch}
+code,.mono{font-family:var(--page-mono);font-size:.9em}
+code{background:var(--page-panel);padding:1px 5px;border-radius:3px}
+pre{background:var(--page-ink);color:#f1f2f4;padding:16px 18px;overflow-x:auto;border-radius:4px;font-family:var(--page-mono);font-size:13px;line-height:1.5;margin:14px 0}
+pre code{background:none;padding:0;color:inherit}
+pre .c{color:#9aa3b5}
+pre .k{color:#9db8ff}
+.cols{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--page-rule);margin:20px 0}
+.cols>div{padding:18px 20px;min-width:0}
+.cols>div+div{border-left:1px solid var(--page-rule);background:var(--page-panel)}
+.cols h3{margin:0 0 8px}
+.cols ul{margin:0;padding-left:18px}
+.scroll{overflow-x:auto;margin:18px 0}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{text-align:left;font-weight:600;color:var(--page-ink-2);padding:8px 10px;border-bottom:2px solid var(--page-ink)}
+td{padding:9px 10px;border-bottom:1px solid var(--page-rule);vertical-align:top}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums;font-family:var(--page-mono)}
+button{font:inherit;cursor:pointer}
+.pick{border:1px solid var(--page-ink);background:var(--page-paper);color:var(--page-ink);padding:5px 12px;font-size:14px;border-radius:3px;transition:background .15s}
+.pick[aria-pressed="true"]{background:var(--page-ink);color:var(--page-paper)}
+.primary{background:var(--page-ink);color:var(--page-paper);border:1px solid var(--page-ink);padding:7px 16px;border-radius:3px;font-size:14px}
+.ghost{background:var(--page-paper);color:var(--page-ink);border:1px solid var(--page-rule);padding:7px 14px;border-radius:3px;font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.callout{border-left:4px solid var(--page-accent);background:var(--page-accent-bg);padding:14px 18px;margin:18px 0;max-width:78ch}
+.callout.warn{border-color:var(--page-fail);background:var(--page-fail-bg)}
+.callout.ok{border-color:var(--page-pass);background:var(--page-pass-bg)}
+.callout p{margin:4px 0}
+.reveal{display:none}
+.reveal.show{display:block}
+.tag{display:inline-block;font-family:var(--page-mono);font-size:12px;padding:1px 7px;border-radius:2px;border:1px solid var(--page-rule);color:var(--page-ink-2);margin-right:4px}
+.tag.v{border-color:var(--page-accent);color:var(--page-accent)}
+.tag.p{border-color:var(--page-ink);color:var(--page-ink)}
+/* timeline */
+.tl{display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:0;border-top:2px solid var(--page-ink);margin-top:22px}
+.tl button{background:none;border:0;border-right:1px solid var(--page-rule);padding:10px 6px 8px;text-align:left;color:var(--page-ink-2);min-width:0}
+.tl button:last-child{border-right:0}
+.tl button .y{display:block;font-family:var(--page-mono);font-size:13px;font-weight:600;color:var(--page-ink)}
+.tl button .t{display:block;font-size:12px;line-height:1.3}
+.tl button[aria-pressed="true"]{background:var(--page-ink);color:var(--page-paper)}
+.tl button[aria-pressed="true"] .y{color:var(--page-paper)}
+.tlcard{border:1px solid var(--page-rule);border-top:0;padding:16px 20px;min-height:150px}
+.tlcard h3{margin:0 0 6px}
+/* models diagram */
+.models{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--page-rule);margin:18px 0}
+.models>div{padding:14px;min-width:0}
+.models>div+div{border-left:1px solid var(--page-rule)}
+.models svg{width:100%;height:auto;display:block}
+.models h3{margin:0 0 2px;font-size:15px}
+.models p{font-size:13px;color:var(--page-ink-2);margin:6px 0 0}
+/* calculator */
+.calc{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0;border:1px solid var(--page-rule);margin:18px 0}
+.calc>div{padding:18px 20px;min-width:0}
+.calc>div+div{border-left:1px solid var(--page-rule);background:var(--page-panel)}
+label.sl{display:block;font-size:14px;margin:10px 0 2px}
+label.sl b{font-family:var(--page-mono)}
+input[type=range]{width:100%;accent-color:var(--page-ink)}
+.big{font-size:clamp(34px,6vw,56px);font-weight:700;letter-spacing:-.02em;line-height:1;font-variant-numeric:tabular-nums}
+.small{font-size:13px;color:var(--page-ink-2)}
+/* glossary */
+.gtools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+.gtools input[type=search]{font:inherit;padding:6px 10px;border:1px solid var(--page-rule);border-radius:3px;min-width:220px}
+.glist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px solid var(--page-rule)}
+.gitem{padding:14px 16px 14px 0;border-bottom:1px solid var(--page-rule);min-width:0}
+.gitem:nth-child(odd){padding-right:22px}
+.gitem:nth-child(even){padding-left:22px;border-left:1px solid var(--page-rule)}
+.gitem dt{font-weight:700;font-size:16px}
+.gitem dt .cat{font-family:var(--page-mono);font-size:11px;color:var(--page-muted);font-weight:400;margin-left:6px}
+.gitem dd{margin:4px 0 0;font-size:14.5px}
+.gitem .an{color:var(--page-ink-2);font-size:13.5px;margin-top:4px}
+.flash{border:2px solid var(--page-ink);padding:28px;min-height:210px;margin:16px 0;cursor:pointer;display:flex;flex-direction:column;justify-content:center}
+.flash .ft{font-size:clamp(24px,4vw,36px);font-weight:700}
+.flash .fb{font-size:16px;max-width:62ch}
+/* mount stepper */
+.stage{border:1px solid var(--page-rule);padding:16px;margin:16px 0;background:var(--page-panel)}
+.lanes{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,1fr);gap:14px}
+.lane{background:var(--page-paper);border:1px solid var(--page-rule);padding:10px;min-height:120px;min-width:0}
+.lane h4{margin:0 0 8px;font-size:12px;font-family:var(--page-mono);color:var(--page-ink-2);font-weight:600}
+.carrier{border:1px solid var(--page-ink);padding:8px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:6px;min-height:44px}
+.carrier .cn{font-family:var(--page-mono);font-size:12px;color:var(--page-ink-2)}
+.vt{display:inline-block;font-family:var(--page-mono);font-weight:600;font-size:13px;padding:4px 9px;border-radius:2px;background:var(--page-accent);color:#fff;margin:2px}
+.vt.parked{background:var(--page-paper);color:var(--page-accent);border:1px dashed var(--page-accent)}
+.vt.done{background:var(--page-rule);color:var(--page-ink-2)}
+.vt.pinned{background:var(--page-fail);color:#fff}
+.note{font-size:15px;margin:12px 0 4px;min-height:48px}
+.stepcode{font-family:var(--page-mono);font-size:12.5px;color:var(--page-ink-2)}
+/* simulator */
+.bars{margin:14px 0}
+.bar{display:grid;grid-template-columns:140px minmax(0,1fr) 110px;gap:10px;align-items:center;margin:8px 0}
+.bar .track{background:var(--page-panel);height:26px;position:relative}
+.bar .fill{height:100%;background:var(--page-ink-2);transition:width .3s ease-out}
+.bar.v .fill{background:var(--page-accent)}
+.bar .lbl{font-size:14px}
+.bar .val{font-family:var(--page-mono);font-size:14px;text-align:right;font-variant-numeric:tabular-nums}
+/* pin grid */
+.pingrid{display:grid;grid-template-columns:90px repeat(3,minmax(0,1fr));gap:4px;font-size:13px;margin:12px 0}
+.pingrid .h{font-family:var(--page-mono);font-size:12px;color:var(--page-ink-2);padding:4px}
+.pingrid .cell{border:1px solid var(--page-rule);background:var(--page-paper);padding:6px;min-height:34px}
+/* quiz */
+.q{border-bottom:1px solid var(--page-rule);padding:16px 0}
+.q p.qt{font-weight:600;margin:0 0 8px}
+.q .opts{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.q .opts button{background:var(--page-paper);border:1px solid var(--page-rule);padding:7px 12px;text-align:left;border-radius:3px;max-width:70ch;color:var(--page-ink)}
+.q .opts button.right{border-color:var(--page-pass);background:var(--page-pass-bg)}
+.q .opts button.wrong{border-color:var(--page-fail);background:var(--page-fail-bg)}
+.q .why{font-size:14px;color:var(--page-ink-2);margin-top:8px;display:none}
+.q.answered .why{display:block}
+.score{font-family:var(--page-mono);font-size:15px;margin:14px 0}
+details{border:1px solid var(--page-rule);padding:10px 14px;margin:8px 0;max-width:80ch}
+details summary{cursor:pointer;font-weight:600}
+details[open]{background:var(--page-panel)}
+ol.tasks li{margin:6px 0}
+footer{margin-top:40px;font-size:13px;color:var(--page-muted)}
+@media (max-width:760px){
+  .cols,.calc,.models,.lanes{grid-template-columns:1fr}
+  .cols>div+div,.calc>div+div,.models>div+div{border-left:0;border-top:1px solid var(--page-rule)}
+  .glist{grid-template-columns:1fr}
+  .gitem:nth-child(even){padding-left:0;border-left:0}
+  .tl{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .tl button{border-bottom:1px solid var(--page-rule)}
+  .bar{grid-template-columns:90px minmax(0,1fr) 80px}
+  .pingrid{grid-template-columns:70px repeat(3,minmax(0,1fr))}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<!-- 0 PREDICT -->
+<section id="predict">
+  <p class="step">0 · predict before you read</p>
+  <h2>10,000 tasks, each one waits 1 second for a remote call. How long does the batch take?</h2>
+  <p>Setup: a laptop with 8 cores. Each task does almost no CPU work and spends 1 second waiting on a network response (simulated with <code>Thread.sleep(1000)</code>). Pick your answer for both executors, then reveal.</p>
+<pre><code><span class="c">// A: the classic way</span>
+<span class="k">try</span> (var ex = Executors.newFixedThreadPool(200)) { submit10k(ex); }
+
+<span class="c">// B: Java 21+</span>
+<span class="k">try</span> (var ex = Executors.newVirtualThreadPerTaskExecutor()) { submit10k(ex); }</code></pre>
+  <div class="row"><span class="small" style="min-width:150px">A, fixed pool of 200:</span>
+    <button class="pick" data-g="a" data-v="1">about 1 s</button><button class="pick" data-g="a" data-v="50">about 50 s</button><button class="pick" data-g="a" data-v="10000">about 10,000 s</button></div>
+  <div class="row"><span class="small" style="min-width:150px">B, virtual threads:</span>
+    <button class="pick" data-g="b" data-v="1">about 1 s</button><button class="pick" data-g="b" data-v="50">about 50 s</button><button class="pick" data-g="b" data-v="10000">about 10,000 s</button></div>
+  <div class="row"><button class="primary" id="predictBtn">Reveal</button></div>
+  <div class="reveal" id="predictOut">
+    <div class="callout">
+      <p><b>A takes about 50 seconds.</b> 200 threads each work through 50 tasks one after another: 10,000 ÷ 200 = 50 rounds of 1 second. The CPU sits almost idle the whole time. The limit is the number of threads, not the hardware.</p>
+      <p><b>B takes a little over 1 second.</b> Each task gets its own virtual thread. When one sleeps, it steps off its OS thread, so 8 OS threads can keep all 10,000 tasks waiting at the same time.</p>
+      <p id="predictVerdict" class="mono"></p>
+    </div>
+    <p>The rest of this page explains <i>why</i>, and the one situation where B still behaves like A: pinning.</p>
+  </div>
+</section>
+
+<!-- 1 HISTORY -->
+<section id="history">
+  <p class="step">1 · history</p>
+  <h2>Java had cheap threads in 1997, gave them up for real OS threads, and got them back in 2023</h2>
+  <p>Virtual threads are not a new idea. Java's very first threads were scheduled by the JVM itself ("green threads"). They were dropped because they could only use one CPU core. For the next twenty years every Java thread was an OS thread, and that is the cost Project Loom set out to remove. Click through the eras.</p>
+  <div class="tl" role="group" aria-label="Timeline" id="tl"></div>
+  <div class="tlcard" id="tlcard" aria-live="polite"></div>
+
+  <h3>Three threading models, one picture each</h3>
+  <div class="models">
+    <div>
+      <h3>M:1 · green threads</h3>
+      <svg viewBox="0 0 200 150" role="img" aria-label="Many JVM threads mapped onto one OS thread">
+        <g font-size="10" fill="#1d2330">
+          <rect x="10" y="10" width="40" height="22" fill="#e9eefb" stroke="#2d55c8"/><text x="18" y="25">T1</text>
+          <rect x="60" y="10" width="40" height="22" fill="#e9eefb" stroke="#2d55c8"/><text x="68" y="25">T2</text>
+          <rect x="110" y="10" width="40" height="22" fill="#e9eefb" stroke="#2d55c8"/><text x="118" y="25">T3</text>
+          <line x1="30" y1="32" x2="95" y2="90" stroke="#4a5263"/><line x1="80" y1="32" x2="95" y2="90" stroke="#4a5263"/><line x1="130" y1="32" x2="95" y2="90" stroke="#4a5263"/>
+          <rect x="65" y="90" width="60" height="24" fill="#1d2330"/><text x="76" y="106" fill="#fff">OS thread</text>
+          <text x="10" y="138" fill="#4a5263">one core, no parallelism</text>
+        </g>
+      </svg>
+      <p>JDK 1.1. The JVM switches between threads itself, but everything runs on one OS thread, so one core.</p>
+    </div>
+    <div>
+      <h3>1:1 · platform threads</h3>
+      <svg viewBox="0 0 200 150" role="img" aria-label="Each Java thread mapped to its own OS thread">
+        <g font-size="10" fill="#1d2330">
+          <rect x="10" y="10" width="40" height="22" fill="#f3f4f2" stroke="#1d2330"/><text x="18" y="25">T1</text>
+          <rect x="60" y="10" width="40" height="22" fill="#f3f4f2" stroke="#1d2330"/><text x="68" y="25">T2</text>
+          <rect x="110" y="10" width="40" height="22" fill="#f3f4f2" stroke="#1d2330"/><text x="118" y="25">T3</text>
+          <line x1="30" y1="32" x2="30" y2="90" stroke="#4a5263"/><line x1="80" y1="32" x2="80" y2="90" stroke="#4a5263"/><line x1="130" y1="32" x2="130" y2="90" stroke="#4a5263"/>
+          <rect x="10" y="90" width="40" height="24" fill="#1d2330"/><text x="15" y="106" fill="#fff">OS</text>
+          <rect x="60" y="90" width="40" height="24" fill="#1d2330"/><text x="65" y="106" fill="#fff">OS</text>
+          <rect x="110" y="90" width="40" height="24" fill="#1d2330"/><text x="115" y="106" fill="#fff">OS</text>
+          <text x="10" y="138" fill="#4a5263">parallel, but each one is expensive</text>
+        </g>
+      </svg>
+      <p>JDK 1.2/1.3 to today. Real parallelism, but every thread costs an OS thread plus a large reserved stack, so you get thousands, not millions.</p>
+    </div>
+    <div>
+      <h3>M:N · virtual threads</h3>
+      <svg viewBox="0 0 200 150" role="img" aria-label="Many virtual threads scheduled over a few carrier OS threads">
+        <g font-size="10" fill="#1d2330">
+          <rect x="4" y="10" width="28" height="20" fill="#2d55c8"/><text x="10" y="24" fill="#fff">V1</text>
+          <rect x="36" y="10" width="28" height="20" fill="#2d55c8"/><text x="42" y="24" fill="#fff">V2</text>
+          <rect x="68" y="10" width="28" height="20" fill="#fff" stroke="#2d55c8" stroke-dasharray="3 2"/><text x="74" y="24" fill="#2d55c8">V3</text>
+          <rect x="100" y="10" width="28" height="20" fill="#fff" stroke="#2d55c8" stroke-dasharray="3 2"/><text x="106" y="24" fill="#2d55c8">V4</text>
+          <rect x="132" y="10" width="28" height="20" fill="#fff" stroke="#2d55c8" stroke-dasharray="3 2"/><text x="138" y="24" fill="#2d55c8">V5</text>
+          <text x="166" y="24" fill="#4a5263">…1M</text>
+          <line x1="18" y1="30" x2="50" y2="90" stroke="#2d55c8" stroke-width="2"/><line x1="50" y1="30" x2="140" y2="90" stroke="#2d55c8" stroke-width="2"/>
+          <rect x="25" y="90" width="55" height="24" fill="#1d2330"/><text x="30" y="106" fill="#fff">carrier 1</text>
+          <rect x="115" y="90" width="55" height="24" fill="#1d2330"/><text x="120" y="106" fill="#fff">carrier 2</text>
+          <text x="10" y="138" fill="#4a5263">dashed = waiting, parked on the heap</text>
+        </g>
+      </svg>
+      <p>JDK 21. Many virtual threads share a few OS threads (carriers). A virtual thread that waits gives its carrier back.</p>
+    </div>
+  </div>
+  <div class="callout"><p><b>Interview angle:</b> "Aren't virtual threads just green threads again?" Not quite. Green threads were M:1 and could not use multiple cores. Virtual threads are M:N: they run on a pool of carriers, one per core by default, so you get both cheap blocking and real parallelism.</p></div>
+</section>
+
+<!-- 2 WHY -->
+<section id="why">
+  <p class="step">2 · why it matters</p>
+  <h2>Thread-per-request runs out of threads long before it runs out of CPU</h2>
+  <p>Most Java backends (Spring MVC, JDBC, REST clients) spend most of each request <i>waiting</i>: for the database, another service, a queue. A waiting platform thread still holds its OS thread and its stack. Little's Law tells you how many requests are in flight at once:</p>
+  <p style="font-size:20px;margin:10px 0"><math display="block"><mi>L</mi><mo>=</mo><mi>λ</mi><mo>×</mo><mi>W</mi></math></p>
+  <p class="small">L = requests in flight (threads you need) · λ = arrival rate (requests per second) · W = time each request takes (seconds)</p>
+  <div class="calc">
+    <div>
+      <label class="sl" for="lam">Traffic: <b id="lamV"></b> requests/s</label><input type="range" id="lam" min="50" max="20000" step="50" value="2000">
+      <label class="sl" for="wms">Time per request (mostly waiting): <b id="wV"></b> ms</label><input type="range" id="wms" min="10" max="2000" step="10" value="300">
+      <label class="sl" for="pool">Your platform thread pool: <b id="poolV"></b> threads</label><input type="range" id="pool" min="50" max="2000" step="50" value="200">
+      <p class="small">200 is Tomcat's default maximum number of worker threads, which Spring Boot inherits.</p>
+    </div>
+    <div>
+      <p class="small" style="margin:0">Threads needed in flight</p>
+      <div class="big" id="need"></div>
+      <p id="needMsg" style="margin:10px 0 0"></p>
+      <p class="small" id="memMsg"></p>
+    </div>
+  </div>
+  <p>Before Java 21 there were two answers: buy more servers, or go <b>reactive</b> (WebFlux, RxJava, <code>CompletableFuture</code> chains) and never block. Reactive code scales, but it is harder to write, debug and read in a stack trace. Virtual threads give a third answer: keep the simple blocking style, but make blocking cheap.</p>
+
+  <h3>It's not just theory. Two things that happened</h3>
+  <div class="cols">
+    <div>
+      <h3>Netflix, 2024: instances that stopped serving traffic</h3>
+      <p style="font-size:14.5px">After moving to Java 21, Netflix teams reported intermittent timeouts and hung instances. The affected apps ran Spring Boot 3 with embedded Tomcat, and the JVM stayed up while traffic stopped. The cause was virtual threads <b>pinned</b> inside <code>synchronized</code> code: every carrier was stuck, so the virtual thread that could release the lock never got a carrier to run on. You will rebuild that exact scenario in chapter 6.</p>
+    </div>
+    <div>
+      <h3>Spring Boot: one property</h3>
+      <p style="font-size:14.5px">Since Spring Boot 3.2 on Java 21+, one setting moves Tomcat request handling, <code>@Async</code> methods and scheduled tasks onto virtual threads:</p>
+<pre><code>spring.threads.virtual.enabled=true</code></pre>
+      <p style="font-size:14.5px">That is why interviewers now ask about virtual threads: candidates flip this switch in real projects, and the hard questions are about what can still go wrong.</p>
+    </div>
+  </div>
+  <div class="callout"><p><b>For your career:</b> Java 25 is the current LTS, and many teams are migrating off Java 17 and 21 right now. "I enabled virtual threads, proved the throughput gain with a load test and checked for pinning with JFR" is a strong, specific line in a senior Java or SDET interview.</p></div>
+</section>
+
+<!-- 3 GLOSSARY -->
+<section id="glossary">
+  <p class="step">3 · glossary</p>
+  <h2>Every term on this page, with an analogy you already know</h2>
+  <p>Search, filter by group, or switch to flashcards: you see the term, say the definition out loud, then click to check.</p>
+  <div class="gtools">
+    <input type="search" id="gq" placeholder="Search terms…" aria-label="Search glossary">
+    <button class="pick" data-cat="all" aria-pressed="true">All</button>
+    <button class="pick" data-cat="core">Core</button>
+    <button class="pick" data-cat="runtime">Under the hood</button>
+    <button class="pick" data-cat="problem">Problems</button>
+    <button class="pick" data-cat="api">APIs</button>
+    <button class="pick" data-cat="process">JDK process</button>
+    <button class="ghost" id="flashToggle">Flashcard mode</button>
+  </div>
+  <dl class="glist" id="glist"></dl>
+  <div id="flashWrap" style="display:none">
+    <div class="flash" id="flash" tabindex="0" role="button" aria-label="Flip card"></div>
+    <div class="row"><button class="ghost" id="fPrev">Previous</button><button class="primary" id="fFlip">Flip</button><button class="ghost" id="fNext">Next</button><span class="small mono" id="fPos"></span></div>
+  </div>
+</section>
+
+<!-- 4 MOUNT -->
+<section id="mount">
+  <p class="step">4 · mounting and unmounting</p>
+  <h2>When a virtual thread blocks, its stack moves to the heap and the carrier picks up someone else</h2>
+  <p>Four virtual threads (A–D) share two carriers. Step through what the scheduler does. Watch the carrier that A resumes on at the end.</p>
+  <div class="stage">
+    <div class="lanes">
+      <div class="lane"><h4>CARRIERS (OS threads, ForkJoinPool)</h4><div id="carriers"></div></div>
+      <div class="lane"><h4>READY QUEUE (waiting for a carrier)</h4><div id="queue"></div></div>
+      <div class="lane"><h4>PARKED ON HEAP (waiting for I/O / timer)</h4><div id="heap"></div><h4 style="margin-top:12px">DONE</h4><div id="done"></div></div>
+    </div>
+    <p class="note" id="mnote" aria-live="polite"></p>
+    <p class="stepcode" id="mcode"></p>
+    <div class="row"><button class="ghost" id="mPrev">Previous</button><button class="primary" id="mNext">Next step</button><button class="ghost" id="mPlay">Play</button><button class="ghost" id="mReset">Reset</button><span class="small mono" id="mPos"></span></div>
+  </div>
+  <div class="cols">
+    <div><h3>What triggers an unmount</h3><ul>
+      <li>Blocking socket I/O in the JDK: <code>HttpClient.send</code>, JDBC drivers on sockets, <code>InputStream.read</code> on a socket</li>
+      <li><code>Thread.sleep</code>, <code>BlockingQueue.take</code>, <code>Future.get</code></li>
+      <li><code>java.util.concurrent</code> locks (<code>ReentrantLock</code>), and since JDK 24 also <code>synchronized</code></li>
+    </ul></div>
+    <div><h3>What it means for your code</h3><ul>
+      <li>You write ordinary blocking code; the JDK does the parking.</li>
+      <li>Never assume a virtual thread stays on one OS thread.</li>
+      <li>The stack lives on the heap while parked, so a parked virtual thread costs memory proportional to its stack depth.</li>
+    </ul></div>
+  </div>
+</section>
+
+<!-- 5 THROUGHPUT -->
+<section id="throughput">
+  <p class="step">5 · throughput</p>
+  <h2>Virtual threads win when tasks wait, and change nothing when tasks compute</h2>
+  <p>A simple model of a batch on an 8-core machine. Change how long each task waits and how much CPU it burns. Then flip to a CPU-heavy workload and watch the advantage disappear.</p>
+  <div class="calc">
+    <div>
+      <label class="sl" for="sN">Tasks: <b id="sNV"></b></label><input type="range" id="sN" min="100" max="100000" step="100" value="10000">
+      <label class="sl" for="sB">Waiting per task (I/O): <b id="sBV"></b> ms</label><input type="range" id="sB" min="0" max="2000" step="10" value="500">
+      <label class="sl" for="sC">CPU per task: <b id="sCV"></b> ms</label><input type="range" id="sC" min="0" max="200" step="1" value="1">
+      <label class="sl" for="sP">Platform pool size: <b id="sPV"></b></label><input type="range" id="sP" min="8" max="1000" step="8" value="200">
+      <div class="row"><button class="ghost" id="ioPreset">I/O-heavy preset</button><button class="ghost" id="cpuPreset">CPU-heavy preset</button></div>
+    </div>
+    <div>
+      <div class="bars">
+        <div class="bar"><span class="lbl">Fixed pool</span><div class="track"><div class="fill" id="bP"></div></div><span class="val" id="vP"></span></div>
+        <div class="bar v"><span class="lbl">Virtual threads</span><div class="track"><div class="fill" id="bV"></div></div><span class="val" id="vV"></span></div>
+      </div>
+      <p class="big" id="speed" style="font-size:40px"></p>
+      <p id="simMsg"></p>
+      <p class="small">Model: fixed pool = max(⌈N/P⌉ × (wait + CPU), N × CPU ÷ 8 cores). Virtual = max(wait + CPU, N × CPU ÷ 8). It ignores scheduler overhead, GC and downstream limits, so treat it as intuition, not a benchmark.</p>
+    </div>
+  </div>
+  <div class="callout warn"><p><b>The downstream is still the limit.</b> Virtual threads remove the thread limit, not the others. 10,000 virtual threads hitting a database with a pool of 20 connections still queue for connections. Size the connection pool and protect slow services with a <code>Semaphore</code> (chapter 7).</p></div>
+</section>
+
+<!-- 6 PINNING -->
+<section id="pinning">
+  <p class="step">6 · pinning, before and after JDK 24</p>
+  <h2>On Java 21, blocking inside <code>synchronized</code> held the carrier hostage. JDK 24 fixed that, not every case</h2>
+  <p><b>Pinning</b> means a virtual thread blocks but <i>cannot</i> unmount, so its carrier blocks too. Below: 4 carriers, 6 requests that each do a 200 ms HTTP call <i>inside</i> a <code>synchronized</code> block (each on its own object), and one health-check request that arrives at the same moment.</p>
+<pre><code><span class="k">synchronized</span> (connection) {          <span class="c">// each request locks its own connection object</span>
+    response = httpClient.send(req, ofString());   <span class="c">// blocks ~200 ms</span>
+}</code></pre>
+  <div class="row"><span class="small">JDK version:</span>
+    <button class="pick" data-jdk="21" aria-pressed="true">JDK 21–23</button>
+    <button class="pick" data-jdk="24">JDK 24 / 25</button></div>
+  <div class="pingrid" id="pingrid"></div>
+  <p id="pinMsg" class="note"></p>
+
+  <h3>How pinning became a deadlock at Netflix</h3>
+  <div class="scroll">
+  <svg viewBox="0 0 760 170" width="760" role="img" aria-label="Deadlock: all carriers pinned by threads waiting for a lock whose owner cannot get a carrier">
+    <g font-family="IBM Plex Sans, Segoe UI, sans-serif" font-size="12" fill="#1d2330">
+      <text x="10" y="18" font-weight="700">All carriers pinned → the lock owner can never run → nobody makes progress</text>
+      <rect x="10" y="40" width="120" height="32" fill="#c43d1c"/><text x="20" y="60" fill="#fff">carrier 1: V1 pinned</text>
+      <rect x="10" y="80" width="120" height="32" fill="#c43d1c"/><text x="20" y="100" fill="#fff">carrier 2: V2 pinned</text>
+      <rect x="10" y="120" width="120" height="32" fill="#c43d1c"/><text x="20" y="140" fill="#fff">carrier n: Vn pinned</text>
+      <line x1="130" y1="96" x2="300" y2="96" stroke="#c43d1c" stroke-width="2" marker-end="url(#ar)"/>
+      <text x="150" y="88" fill="#4a5263">wait for lock L inside synchronized</text>
+      <rect x="300" y="76" width="170" height="40" fill="#fff" stroke="#1d2330"/><text x="312" y="100">lock L (ReentrantLock)</text>
+      <line x1="470" y1="96" x2="600" y2="96" stroke="#4a5263" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#ar2)"/>
+      <text x="482" y="88" fill="#4a5263">released by owner…</text>
+      <rect x="600" y="76" width="150" height="40" fill="#fff" stroke="#2d55c8" stroke-dasharray="4 3"/><text x="612" y="94" fill="#2d55c8">owner VX: ready,</text><text x="612" y="109" fill="#2d55c8">no free carrier</text>
+    </g>
+    <defs>
+      <marker id="ar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#c43d1c"/></marker>
+      <marker id="ar2" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#4a5263"/></marker>
+    </defs>
+  </svg>
+  </div>
+
+  <h3>What still pins on JDK 24 and 25</h3>
+  <table>
+    <thead><tr><th>Situation</th><th>Pins on 21–23?</th><th>Pins on 24+?</th><th>What to do</th></tr></thead>
+    <tbody>
+      <tr><td>Blocking inside <code>synchronized</code> (I/O, <code>sleep</code>, waiting to enter a monitor, <code>Object.wait</code>)</td><td>Yes</td><td>No (JEP 491)</td><td>Upgrade. On 21, replace with <code>ReentrantLock</code> around blocking calls.</td></tr>
+      <tr><td>Blocking while a native frame (JNI, foreign function call) is on the stack</td><td>Yes</td><td>Yes</td><td>Run that work on a dedicated platform-thread executor.</td></tr>
+      <tr><td>Blocking during class loading or a static initializer</td><td>Yes</td><td>Yes</td><td>Keep static initializers free of I/O.</td></tr>
+      <tr><td>Some blocking file-system I/O</td><td>Holds the carrier</td><td>Still holds it; the scheduler can temporarily add carriers to compensate</td><td>Measure; move heavy file I/O to a bounded platform pool if it shows up.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>How to catch it</h3>
+  <div class="cols">
+    <div><h3>JFR event <code>jdk.VirtualThreadPinned</code></h3>
+<pre><code>java -XX:StartFlightRecording=filename=rec.jfr ^
+     -jar app.jar
+jfr print --events jdk.VirtualThreadPinned rec.jfr</code></pre>
+      <p style="font-size:14px">Enabled by default with a 20 ms threshold. Since JDK 24 it is recorded whenever a virtual thread parks, blocks on a monitor or waits while pinned, and the event says why. (<code>^</code> is the Windows line continuation.)</p></div>
+    <div><h3>Thread dumps that show virtual threads</h3>
+<pre><code>jcmd &lt;pid&gt; Thread.dump_to_file -format=json dump.json</code></pre>
+      <p style="font-size:14px">The old <code>-Djdk.tracePinnedThreads</code> flag was removed in JDK 24 and does nothing now. If you see it in a JVM config, that config predates 24.</p></div>
+  </div>
+  <div class="callout warn"><p><b>Common mistake after upgrading:</b> deleting every "no blocking in synchronized" rule and stopping there. JEP 491 removed monitor pinning only. Native frames and class initialization still pin, so keep the JFR check in your load tests.</p></div>
+</section>
+
+<!-- 7 JAVA 25 -->
+<section id="java25">
+  <p class="step">7 · Java 25 companions and anti-patterns</p>
+  <h2>Two features finish the job: <code>ScopedValue</code> (final in 25) and <code>StructuredTaskScope</code> (still preview)</h2>
+  <h3>Three ways to start a virtual thread</h3>
+<pre><code>Thread.startVirtualThread(() -&gt; handle(req));                 <span class="c">// one-off</span>
+Thread vt = Thread.ofVirtual().name("worker-", 0).start(task);  <span class="c">// builder, numbered names</span>
+<span class="k">try</span> (var ex = Executors.newVirtualThreadPerTaskExecutor()) {  <span class="c">// one new thread per task</span>
+    Future&lt;Price&gt; f = ex.submit(() -&gt; supplier.quote(id));
+}</code></pre>
+
+  <h3>ThreadLocal vs ScopedValue</h3>
+  <div class="cols">
+    <div><h3>ThreadLocal (since Java 1.2)</h3><ul>
+      <li>Mutable: anyone can <code>set()</code> it at any time</li>
+      <li>Lives as long as the thread unless you call <code>remove()</code> (leaks in pools)</li>
+      <li>Child threads copy it only with <code>InheritableThreadLocal</code>, at a cost</li>
+      <li>With a million virtual threads, a million copies of your "cached" object</li>
+    </ul>
+<pre><code><span class="k">static final</span> ThreadLocal&lt;String&gt; REQ = <span class="k">new</span> ThreadLocal&lt;&gt;();
+REQ.set("req-42");
+<span class="k">try</span> { service.call(); } <span class="k">finally</span> { REQ.remove(); }</code></pre></div>
+    <div><h3>ScopedValue (final in Java 25, JEP 506)</h3><ul>
+      <li>Immutable inside the scope: bound once, read anywhere below</li>
+      <li>Unbound automatically when the scope ends, so nothing leaks</li>
+      <li>Inherited by child threads forked in a <code>StructuredTaskScope</code></li>
+      <li>Cheaper with virtual threads; no preview flag needed on 25</li>
+    </ul>
+<pre><code><span class="k">static final</span> ScopedValue&lt;String&gt; REQ = ScopedValue.newInstance();
+ScopedValue.where(REQ, "req-42").run(() -&gt; service.call());
+<span class="c">// deep inside service.call():</span>
+log.info("handling {}", REQ.get());</code></pre></div>
+  </div>
+
+  <h3>Structured concurrency: child tasks can't outlive their parent</h3>
+  <div class="scroll">
+  <svg viewBox="0 0 760 190" width="760" role="img" aria-label="A scope forks two subtasks; if one fails the other is cancelled and the scope rethrows">
+    <g font-family="IBM Plex Sans, Segoe UI, sans-serif" font-size="12" fill="#1d2330">
+      <rect x="10" y="20" width="740" height="150" fill="none" stroke="#1d2330" stroke-width="2"/>
+      <text x="22" y="40" font-weight="700">try (var scope = StructuredTaskScope.open())  — the scope owns its subtasks</text>
+      <rect x="30" y="60" width="150" height="34" fill="#1d2330"/><text x="42" y="81" fill="#fff">handle(request)</text>
+      <line x1="180" y1="77" x2="260" y2="60" stroke="#2d55c8" stroke-width="2"/><line x1="180" y1="77" x2="260" y2="120" stroke="#2d55c8" stroke-width="2"/>
+      <text x="196" y="58" fill="#4a5263">fork</text><text x="196" y="118" fill="#4a5263">fork</text>
+      <rect x="260" y="44" width="200" height="32" fill="#2d55c8"/><text x="272" y="64" fill="#fff">findUser()   on virtual thread</text>
+      <rect x="260" y="104" width="200" height="32" fill="#c43d1c"/><text x="272" y="124" fill="#fff">fetchOrder()  throws</text>
+      <line x1="460" y1="120" x2="540" y2="80" stroke="#c43d1c" stroke-width="2" stroke-dasharray="4 3"/>
+      <text x="470" y="140" fill="#c43d1c">failure cancels the sibling</text>
+      <rect x="540" y="60" width="190" height="40" fill="#fff" stroke="#1d2330"/><text x="552" y="78">scope.join()</text><text x="552" y="93" fill="#4a5263">rethrows; nothing leaks</text>
+    </g>
+  </svg>
+  </div>
+<pre><code><span class="c">// Java 25: preview API (JEP 505), compile and run with --enable-preview</span>
+Response handle() <span class="k">throws</span> InterruptedException {
+    <span class="k">try</span> (var scope = StructuredTaskScope.open()) {
+        Subtask&lt;String&gt;  user  = scope.fork(() -&gt; findUser());
+        Subtask&lt;Integer&gt; order = scope.fork(() -&gt; fetchOrder());
+        scope.join();                         <span class="c">// waits for both, or throws if one failed</span>
+        <span class="k">return new</span> Response(user.get(), order.get());
+    }
+}</code></pre>
+  <p class="small">The API is still changing between releases: Java 25 replaced the public constructors with static factories such as <code>open()</code>, and JDK 26 previews it a sixth time. Don't put it in production code you can't easily change.</p>
+
+  <h3>Anti-patterns interviewers look for</h3>
+  <table>
+    <thead><tr><th>Anti-pattern</th><th>Why it's wrong</th><th>Do this instead</th></tr></thead>
+    <tbody>
+      <tr><td>Pooling virtual threads (<code>newFixedThreadPool(50, virtualFactory)</code>)</td><td>They are cheap and meant to be thrown away; a pool brings back the limit you just removed.</td><td>One new virtual thread per task.</td></tr>
+      <tr><td>Using a small pool to protect a slow service</td><td>Mixes two jobs: running tasks and limiting concurrency.</td><td><code>Semaphore(50)</code>: <code>acquire()</code> before the call, <code>release()</code> in <code>finally</code>.</td></tr>
+      <tr><td>Heavy objects cached in <code>ThreadLocal</code></td><td>One copy per virtual thread, so memory grows with concurrency.</td><td>Share a thread-safe instance, or pass context with <code>ScopedValue</code>.</td></tr>
+      <tr><td>Virtual threads for CPU-bound work</td><td>No waiting means nothing to gain (chapter 5), plus scheduling overhead.</td><td>Parallel streams or a fixed pool sized to the cores.</td></tr>
+      <tr><td>Blocking in <code>synchronized</code> on Java 21–23</td><td>Pins the carrier (chapter 6).</td><td><code>ReentrantLock</code>, or upgrade to 24+.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- 8 TESTING -->
+<section id="testing">
+  <p class="step">8 · testing concurrency claims</p>
+  <h2>"It's faster with virtual threads" is a claim. Here is how a QA engineer proves it</h2>
+  <p>Your QA background is an advantage here. Concurrency bugs hide from happy-path tests, so test the properties directly.</p>
+  <table>
+    <thead><tr><th>Property</th><th>How to assert it (JUnit 5)</th></tr></thead>
+    <tbody>
+      <tr><td>The code really runs on a virtual thread</td><td>Capture <code>Thread.currentThread().isVirtual()</code> inside the task and assert it's true.</td></tr>
+      <tr><td>Waiting tasks overlap</td><td>Run 10,000 tasks that each sleep 200 ms; assert the batch finishes in well under 10,000 × 200 ms (for example under 2 s). Use a generous bound so the test is not flaky on CI.</td></tr>
+      <tr><td>A concurrency limit holds</td><td>Count in-flight calls with an <code>AtomicInteger</code>, record the maximum, assert it never exceeds the semaphore's permits.</td></tr>
+      <tr><td>No pinning in the hot path</td><td>Record <code>jdk.VirtualThreadPinned</code> with <code>jdk.jfr.consumer.RecordingStream</code> during the test and assert zero events.</td></tr>
+      <tr><td>Context propagates</td><td>Bind a <code>ScopedValue</code>, read it inside forked subtasks, assert the value; assert it's unbound after the scope.</td></tr>
+    </tbody>
+  </table>
+<pre><code>@Test
+<span class="k">void</span> tenThousandSleepingTasksOverlap() <span class="k">throws</span> Exception {
+    <span class="k">long</span> start = System.nanoTime();
+    <span class="k">try</span> (var ex = Executors.newVirtualThreadPerTaskExecutor()) {
+        IntStream.range(0, 10_000).forEach(i -&gt; ex.submit(() -&gt; { Thread.sleep(200); <span class="k">return</span> i; }));
+    }                                        <span class="c">// close() waits for all tasks</span>
+    Duration took = Duration.ofNanos(System.nanoTime() - start);
+    assertTrue(took.toMillis() &lt; 2_000, "took " + took);
+}</code></pre>
+  <div class="callout"><p><b>Flakiness rule:</b> assert orders of magnitude, not exact timings. "Under 2 seconds instead of 2,000" is stable on a slow CI runner. "Under 210 ms" is not.</p></div>
+</section>
+
+<!-- 9 INTERVIEW -->
+<section id="interview">
+  <p class="step">9 · interview drill</p>
+  <h2>Six questions you'll get, or ask, in a senior Java interview</h2>
+  <p>Answer out loud first, then open the model answer.</p>
+  <details><summary>1. What problem do virtual threads solve, and what don't they solve?</summary><p>They remove the cost of blocking: thousands of concurrent requests no longer need thousands of OS threads. They don't make CPU work faster, don't raise downstream limits (DB connections, rate limits), and don't fix lock contention.</p></details>
+  <details><summary>2. Walk me through what happens when a virtual thread calls a blocking HTTP client.</summary><p>The JDK's networking code parks the virtual thread; its stack frames are copied to the heap (unmount) and the carrier goes back to the ForkJoinPool to run another virtual thread. When the socket is ready, the virtual thread is put back in the queue and later mounted, possibly on a different carrier, and continues from where it stopped.</p></details>
+  <details><summary>3. What is pinning? Did Java 24 eliminate it?</summary><p>A virtual thread that blocks but can't unmount, so its carrier blocks too. JEP 491 (JDK 24) removed the biggest cause, blocking inside <code>synchronized</code>. Pinning remains with native frames on the stack and during class initialization. Detect it with the JFR event <code>jdk.VirtualThreadPinned</code>.</p></details>
+  <details><summary>4. Should you pool virtual threads? How do you limit calls to a fragile service?</summary><p>No: create one per task. Limit concurrency explicitly with a <code>Semaphore</code> (or the client's own connection pool), because that limit belongs to the resource, not to the threads.</p></details>
+  <details><summary>5. ThreadLocal vs ScopedValue?</summary><p>ThreadLocal is mutable, per thread and can leak if not removed; it's expensive with millions of threads. ScopedValue (final in Java 25) is immutable, bound for a bounded scope, unbound automatically, and inherited by structured subtasks.</p></details>
+  <details><summary>6. We enabled <code>spring.threads.virtual.enabled</code> and p99 got worse. Where do you look?</summary><p>Downstream saturation (DB pool exhausted because more requests now reach it), pinning (JFR), CPU-bound endpoints that gained nothing, large ThreadLocal caches increasing GC, and missing timeouts. Compare a load test before and after; don't guess.</p></details>
+</section>
+
+<!-- 10 QUIZ -->
+<section id="quiz">
+  <p class="step">10 · self-check</p>
+  <h2>Ten questions. Aim for 8 before you start Lab #02</h2>
+  <div id="quizBox"></div>
+  <p class="score" id="score">Score: 0 / 10</p>
+</section>
+
+<!-- 11 CHALLENGE -->
+<section id="challenge">
+  <p class="step">11 · the challenge (preview of Lab #02)</p>
+  <h2>Build a supplier price aggregator that uses virtual threads, respects limits, and proves it with tests</h2>
+  <p><b>Scenario.</b> A shop asks 3 suppliers for a price for each of 1,000 products. Each supplier call takes 100–400 ms (simulated). Supplier B allows at most 50 concurrent calls. Every log line must carry the request ID. The current version uses a fixed pool of 20 threads and takes far too long.</p>
+  <h3>Tasks, harder step by step</h3>
+  <ol class="tasks">
+    <li><b>Warm-up.</b> Run the same 1,000 × 3 calls on a fixed pool and on <code>newVirtualThreadPerTaskExecutor()</code>; record both times in the README.</li>
+    <li><b>Core 1.</b> Implement the aggregator on virtual threads, returning the cheapest price per product.</li>
+    <li><b>Core 2.</b> Enforce supplier B's limit of 50 with a <code>Semaphore</code>; prove it with a max-in-flight test.</li>
+    <li><b>Core 3.</b> Propagate the request ID with a <code>ScopedValue</code> and assert it appears in every log record.</li>
+    <li><b>Core 4.</b> Add a JFR-based test asserting zero <code>jdk.VirtualThreadPinned</code> events during a run.</li>
+    <li><b>Optional stretch.</b> Rewrite the per-product fan-out with <code>StructuredTaskScope</code> (preview) and cancel any supplier that misses a 300 ms deadline.</li>
+  </ol>
+  <h3>Acceptance criteria</h3>
+  <ul>
+    <li><code>mvn test</code> passes on JDK 25 (Windows), with tests for every core task.</li>
+    <li>The batch finishes at least 10× faster than the fixed-pool baseline in your measurement.</li>
+    <li>Max concurrent calls to supplier B never exceed 50, under a test that would catch 51.</li>
+    <li>No <code>ThreadLocal</code> in production code; no pooled virtual threads.</li>
+    <li>A short README section explains one trade-off you made.</li>
+  </ul>
+  <h3>Think about these before you code</h3>
+  <ul>
+    <li>Where does the semaphore's <code>release()</code> go so a failing call doesn't leak a permit?</li>
+    <li>Your timing assertion must not be flaky on a slow CI runner. What bound will you pick, and why?</li>
+    <li>If supplier B is the slowest and limited to 50, what is the theoretical minimum batch time? Use Little's Law.</li>
+  </ul>
+  <div class="callout"><p>The runnable starter project (Maven, JDK 25, JUnit 5, skeleton with TODOs and acceptance tests) comes with Lab #02. Solutions are never published on this site.</p></div>
+</section>
+
+<footer>Sources: OpenJDK JEP 444, 491, 505, 506 and 525; Oracle Java 21 and 25 documentation; Netflix Tech Blog (July 2024) via InfoQ; InfoQ "Virtual Threads after JDK 24" (2026). The throughput chart is a teaching model, not a benchmark. Lesson examples use fictional data.</footer>
+
+<script>
+// ---------- 0 predict ----------
+(function(){
+  var g={a:null,b:null};
+  document.querySelectorAll('#predict .pick').forEach(function(b){
+    b.addEventListener('click',function(){
+      var grp=b.dataset.g;
+      document.querySelectorAll('#predict .pick[data-g="'+grp+'"]').forEach(function(x){x.setAttribute('aria-pressed','false');});
+      b.setAttribute('aria-pressed','true'); g[grp]=b.dataset.v;
+    });
+  });
+  document.getElementById('predictBtn').addEventListener('click',function(){
+    document.getElementById('predictOut').classList.add('show');
+    var right=(g.a==='50')+(g.b==='1');
+    document.getElementById('predictVerdict').textContent= (g.a&&g.b) ? ('You got '+right+' of 2.') : 'Pick both next time: committing to a guess makes it stick.';
+  });
+})();
+
+// ---------- 1 timeline ----------
+(function(){
+  var eras=[
+    ['1997','JDK 1.1','Green threads','Java\'s first thread library schedules threads inside the JVM, on top of one OS thread (M:1). Switching is cheap, but a Java program can use only one CPU core.'],
+    ['1998','JDK 1.2','Native threads arrive','On Solaris, Java threads start mapping to native OS threads, so programs can finally run in parallel on several cores.'],
+    ['2000','JDK 1.3','Green threads dropped','The Sun JVM for Linux abandons green threads for native threads. From here on, a Java thread is an OS thread (1:1), with its stack and kernel scheduling cost.'],
+    ['2014','Java 8','The async detour','CompletableFuture and, later, reactive libraries (RxJava, Project Reactor, Spring WebFlux) avoid blocking threads entirely. They scale, but the code is harder to write, test and debug.'],
+    ['2022','JDK 19','Preview (JEP 425)','Project Loom\'s virtual threads ship as a preview feature: complete, but behind --enable-preview so the team can collect feedback.'],
+    ['2023','JDK 20','Second preview (JEP 436)','Another preview round. Feedback shapes the final version, for example virtual threads always supporting thread-local variables.'],
+    ['Sep 2023','JDK 21 LTS','Final (JEP 444)','Virtual threads become a standard feature in an LTS release. The catch: blocking inside synchronized pins the carrier.'],
+    ['Mar 2025','JDK 24','No more synchronized pinning (JEP 491)','A virtual thread that blocks in a synchronized method or block now releases its carrier. The biggest production pitfall of Java 21 disappears.'],
+    ['Sep 2025','JDK 25 LTS','Today\'s LTS','ScopedValue is final (JEP 506). Structured concurrency is in its fifth preview (JEP 505), with a sixth in JDK 26 (JEP 525).']
+  ];
+  var tl=document.getElementById('tl'), card=document.getElementById('tlcard');
+  function show(i){
+    tl.querySelectorAll('button').forEach(function(b,j){b.setAttribute('aria-pressed', j===i?'true':'false');});
+    var e=eras[i];
+    card.innerHTML='<p class="step">'+e[0]+' · '+e[1]+'</p><h3>'+e[2]+'</h3><p>'+e[3]+'</p>';
+  }
+  eras.forEach(function(e,i){
+    var b=document.createElement('button'); b.type='button';
+    b.innerHTML='<span class="y">'+e[0]+'</span><span class="t">'+e[1]+'</span>';
+    b.addEventListener('click',function(){show(i);}); tl.appendChild(b);
+  });
+  show(6);
+})();
+
+// ---------- 2 little's law ----------
+(function(){
+  var lam=document.getElementById('lam'), w=document.getElementById('wms'), pool=document.getElementById('pool');
+  function fmt(n){return Math.round(n).toLocaleString('en-US');}
+  function upd(){
+    var L=lam.value*w.value/1000, P=+pool.value;
+    document.getElementById('lamV').textContent=fmt(lam.value);
+    document.getElementById('wV').textContent=fmt(w.value);
+    document.getElementById('poolV').textContent=fmt(P);
+    document.getElementById('need').textContent=fmt(L);
+    var m=document.getElementById('needMsg');
+    if(L<=P){ m.innerHTML='Your pool of '+fmt(P)+' copes. Requests don\'t queue for a thread.'; m.style.color='var(--page-pass)'; }
+    else { m.innerHTML='You need <b>'+fmt(L)+'</b> threads but have '+fmt(P)+'. About '+fmt(L-P)+' requests queue for a thread, and latency climbs even though the CPU is mostly idle.'; m.style.color='var(--page-fail)'; }
+    document.getElementById('memMsg').textContent='As platform threads, '+fmt(L)+' threads reserve roughly '+fmt(L)+' MB of stack (about 1 MB each by default on 64-bit). As virtual threads, a parked thread\'s stack is a heap object sized to its actual depth, typically kilobytes.';
+  }
+  [lam,w,pool].forEach(function(x){x.addEventListener('input',upd);}); upd();
+})();
+
+// ---------- 3 glossary ----------
+var TERMS=[
+ ['Platform thread','core','A java.lang.Thread that wraps one OS thread for its whole life (1:1). Every thread before Java 21 was one.','A dedicated Selenium Grid node per test: real, isolated, expensive, so you can afford only a few.'],
+ ['Virtual thread','core','A java.lang.Thread scheduled by the JVM instead of the OS. Cheap to create and to block, so you can have millions. Same Thread API.','Thousands of TestNG test methods sharing a small grid: most are waiting for the browser at any moment.'],
+ ['Carrier thread','runtime','The platform thread a virtual thread is currently running on. A virtual thread may use different carriers over its life.','The grid node a test is running on right now; the next step may run on another node.'],
+ ['Scheduler','runtime','The JDK component that assigns virtual threads to carriers: a work-stealing ForkJoinPool in FIFO mode, by default with one carrier per available core.','The grid hub that hands queued tests to free nodes.'],
+ ['Mount','runtime','The scheduler copies a virtual thread\'s stack frames onto a carrier so it can run.','A queued test gets a browser session.'],
+ ['Unmount (yield)','runtime','A blocked virtual thread\'s frames are saved to the heap and the carrier is freed for another virtual thread.','A test waiting on a 30-second email check releases its browser session instead of holding it.'],
+ ['Continuation','runtime','The JVM mechanism that can suspend a piece of running code and resume it later from the same point. A virtual thread is a continuation plus a scheduler.','A saved game: stop anywhere, resume exactly there, possibly on a different console.'],
+ ['Parking','runtime','How a thread waits without spinning (LockSupport.park). When a virtual thread parks, it unmounts.','A test paused on an explicit wait, not on Thread.sleep in a busy loop.'],
+ ['Blocking I/O','core','A call that waits for an external result: socket reads, HTTP calls, JDBC queries. In the JDK these park virtual threads.','RestAssured waiting for the response from the API under test.'],
+ ['Pinning','problem','A virtual thread blocks but cannot unmount, so its carrier is blocked too. Too much pinning and you are back to a small fixed pool, or deadlocked.','A test that grabs a grid node and sleeps on it: nobody else can use that node.'],
+ ['Monitor','runtime','The lock behind synchronized. On JDK 21–23, blocking while holding or entering one pinned the virtual thread; JDK 24 (JEP 491) fixed that.','A shared test-data account that only one test may use at a time.'],
+ ['Carrier compensation','runtime','When an operation captures a carrier (for example some file I/O), the scheduler can temporarily add a carrier so other virtual threads keep running.','The hub spins up a temporary extra node while one is stuck.'],
+ ['Thread-per-request','core','A server model where one thread handles one request from start to finish. Simple to read and debug; virtual threads make it scale.','One test method owns its whole scenario from login to assertion.'],
+ ['Little\'s Law','core','Requests in flight = arrival rate × time per request (L = λW). It tells you how much concurrency you need.','If 10 tests start per second and each takes 30 s, you have 300 running at once.'],
+ ['Reactive programming','core','A non-blocking style (WebFlux, RxJava, CompletableFuture chains) that avoids holding threads while waiting. Scales well but is harder to read and debug.','Writing every test as a chain of callbacks instead of plain steps.'],
+ ['ThreadLocal','api','A mutable variable with a separate copy per thread. With millions of virtual threads, that means millions of copies, and leaks if you forget remove().','A per-node config file: fine for 5 nodes, painful for 50,000.'],
+ ['ScopedValue','api','An immutable value bound for a bounded scope and readable by everything called inside it, including structured subtasks. Final in Java 25 (JEP 506).','TestNG parameters injected for one test run and gone when it ends.'],
+ ['StructuredTaskScope','api','Structured concurrency API: subtasks forked in a scope must finish before the scope closes; a failure can cancel the siblings. Preview in Java 25 (JEP 505).','A test class whose @AfterClass waits for, and cleans up, every test it started.'],
+ ['newVirtualThreadPerTaskExecutor','api','Executors factory that starts one new virtual thread per submitted task. Use it with try-with-resources: close() waits for all tasks.','A grid that spins up a fresh, throwaway node per test.'],
+ ['Semaphore','api','A counter of permits (java.util.concurrent). acquire() before a call, release() in finally. The right way to cap concurrent calls to a fragile service.','Max 5 parallel tests against the shared staging database.'],
+ ['jdk.VirtualThreadPinned','problem','A JDK Flight Recorder (JFR) event recorded when a virtual thread blocks while pinned (default threshold 20 ms). Your main pinning detector.','A test report entry for every test that held a node while doing nothing.'],
+ ['JEP','process','JDK Enhancement Proposal: the document that defines a JDK feature, its goals and history. JEP 444 = virtual threads.','A test strategy document, but for the JDK itself.'],
+ ['Preview feature','process','A complete feature that is not final yet. You must compile and run with --enable-preview, and the API may still change.','A beta tag on a test tool: usable, but don\'t build your whole framework on it.'],
+ ['LTS','process','Long-Term Support release with years of updates. Java 21 and Java 25 are LTS; most companies upgrade LTS to LTS.','The stable browser version your enterprise pins its grid to.']
+];
+(function(){
+  var list=document.getElementById('glist'), q=document.getElementById('gq'), cat='all';
+  function render(){
+    var s=q.value.trim().toLowerCase(), html='';
+    TERMS.forEach(function(t){
+      if(cat!=='all'&&t[1]!==cat) return;
+      if(s&&(t[0]+' '+t[2]+' '+t[3]).toLowerCase().indexOf(s)<0) return;
+      html+='<div class="gitem"><dt>'+t[0]+'<span class="cat">'+t[1]+'</span></dt><dd>'+t[2]+'<div class="an">QA analogy: '+t[3]+'</div></dd></div>';
+    });
+    list.innerHTML=html||'<p class="small">No term matches.</p>';
+  }
+  q.addEventListener('input',render);
+  document.querySelectorAll('#glossary .pick').forEach(function(b){
+    b.addEventListener('click',function(){
+      document.querySelectorAll('#glossary .pick').forEach(function(x){x.setAttribute('aria-pressed','false');});
+      b.setAttribute('aria-pressed','true'); cat=b.dataset.cat; render();
+    });
+  });
+  render();
+  // flashcards
+  var fi=0, flipped=false, on=false, fl=document.getElementById('flash');
+  function card(){
+    var t=TERMS[fi];
+    fl.innerHTML= flipped ? '<div class="fb"><b>'+t[0]+'</b>: '+t[2]+'<p class="small" style="margin-top:10px">'+t[3]+'</p></div>' : '<div class="ft">'+t[0]+'</div><p class="small">Say the definition out loud, then click to flip.</p>';
+    document.getElementById('fPos').textContent=(fi+1)+' / '+TERMS.length;
+  }
+  function flip(){flipped=!flipped;card();}
+  fl.addEventListener('click',flip);
+  fl.addEventListener('keydown',function(e){if(e.key===' '||e.key==='Enter'){e.preventDefault();flip();}});
+  document.getElementById('fFlip').addEventListener('click',flip);
+  document.getElementById('fNext').addEventListener('click',function(){fi=(fi+1)%TERMS.length;flipped=false;card();});
+  document.getElementById('fPrev').addEventListener('click',function(){fi=(fi-1+TERMS.length)%TERMS.length;flipped=false;card();});
+  document.getElementById('flashToggle').addEventListener('click',function(){
+    on=!on;
+    document.getElementById('flashWrap').style.display=on?'block':'none';
+    list.style.display=on?'none':'grid';
+    this.textContent=on?'Back to list':'Flashcard mode';
+    if(on){fi=Math.floor(Math.random()*TERMS.length);flipped=false;card();}
+  });
+})();
+
+// ---------- 4 mount stepper ----------
+(function(){
+  var S=[
+    {c:[null,null],q:['A','B','C','D'],h:[],d:[],n:'Four virtual threads are submitted. Two carriers (OS threads) are idle. Nothing runs until the scheduler mounts a virtual thread.',code:'executor.submit(A); executor.submit(B); executor.submit(C); executor.submit(D);'},
+    {c:['A','B'],q:['C','D'],h:[],d:[],n:'The scheduler mounts A on carrier 1 and B on carrier 2: their stack frames are now on those OS threads.',code:'A and B run on carriers ForkJoinPool-1-worker-1 and -2'},
+    {c:[null,'B'],q:['C','D'],h:['A'],d:[],n:'A calls httpClient.send() and has to wait for the socket. A parks: its frames are copied to the heap and carrier 1 is free. No OS thread is waiting.',code:'A: httpClient.send(request, ofString())  → park, unmount'},
+    {c:['C','B'],q:['D'],h:['A'],d:[],n:'Carrier 1 immediately mounts C from the queue. The same OS thread now runs a different virtual thread.',code:'carrier 1: mount C'},
+    {c:['C','D'],q:[],h:['A','B'],d:[],n:'B calls Thread.sleep(100). B parks too, and carrier 2 picks up D. Two OS threads have now started four virtual threads.',code:'B: Thread.sleep(100)  → park, unmount;  carrier 2: mount D'},
+    {c:['C','D'],q:['A'],h:['B'],d:[],n:'A\'s HTTP response arrives. A is unparked: it moves from the heap back to the ready queue. It still needs a free carrier to continue.',code:'socket readable → A unparked → ready queue'},
+    {c:['C','A'],q:[],h:['B'],d:['D'],n:'D finishes, so carrier 2 is free and mounts A. A continues right after httpClient.send() returned, but now on carrier 2, not carrier 1. Never rely on which OS thread you are on.',code:'carrier 2: mount A  (A started on carrier 1)'},
+    {c:[null,null],q:[],h:[],d:['D','C','A','B'],n:'C and A finish, B wakes after its sleep and completes. Four blocking tasks ran on two OS threads, and no OS thread ever sat waiting.',code:'all tasks complete · executor.close() returns'}
+  ];
+  var i=0, timer=null;
+  function chip(x,cls){return '<span class="vt '+(cls||'')+'">'+x+'</span>';}
+  function render(){
+    var s=S[i], ch='';
+    s.c.forEach(function(v,k){ch+='<div class="carrier"><span class="cn">carrier '+(k+1)+'</span>'+(v?chip(v):'<span class="small">idle</span>')+'</div>';});
+    document.getElementById('carriers').innerHTML=ch;
+    document.getElementById('queue').innerHTML=s.q.length?s.q.map(function(x){return chip(x,'parked');}).join(''):'<span class="small">empty</span>';
+    document.getElementById('heap').innerHTML=s.h.length?s.h.map(function(x){return chip(x,'parked');}).join(''):'<span class="small">empty</span>';
+    document.getElementById('done').innerHTML=s.d.length?s.d.map(function(x){return chip(x,'done');}).join(''):'<span class="small">none yet</span>';
+    document.getElementById('mnote').textContent=s.n;
+    document.getElementById('mcode').textContent=s.code;
+    document.getElementById('mPos').textContent='step '+(i+1)+' / '+S.length;
+  }
+  function stop(){if(timer){clearInterval(timer);timer=null;document.getElementById('mPlay').textContent='Play';}}
+  document.getElementById('mNext').addEventListener('click',function(){stop();if(i<S.length-1){i++;render();}});
+  document.getElementById('mPrev').addEventListener('click',function(){stop();if(i>0){i--;render();}});
+  document.getElementById('mReset').addEventListener('click',function(){stop();i=0;render();});
+  document.getElementById('mPlay').addEventListener('click',function(){
+    if(timer){stop();return;}
+    if(i===S.length-1) i=0;
+    this.textContent='Pause';
+    timer=setInterval(function(){ if(i<S.length-1){i++;render();} else stop(); },2600);
+    render();
+  });
+  render();
+})();
+
+// ---------- 5 throughput ----------
+(function(){
+  var N=document.getElementById('sN'),B=document.getElementById('sB'),C=document.getElementById('sC'),P=document.getElementById('sP'),K=8;
+  function f(ms){ if(ms<1000) return Math.round(ms)+' ms'; var s=ms/1000; return (s<100?s.toFixed(1):Math.round(s).toLocaleString('en-US'))+' s'; }
+  function upd(){
+    var n=+N.value,b=+B.value,c=+C.value,p=+P.value;
+    document.getElementById('sNV').textContent=n.toLocaleString('en-US');
+    document.getElementById('sBV').textContent=b; document.getElementById('sCV').textContent=c; document.getElementById('sPV').textContent=p;
+    var cpu=n*c/K;
+    var tp=Math.max(Math.ceil(n/p)*(b+c), cpu);
+    var tv=Math.max(b+c, cpu);
+    var mx=Math.max(tp,tv,1);
+    document.getElementById('bP').style.width=(tp/mx*100)+'%';
+    document.getElementById('bV').style.width=Math.max(tv/mx*100,0.6)+'%';
+    document.getElementById('vP').textContent=f(tp); document.getElementById('vV').textContent=f(tv);
+    var sp=tp/Math.max(tv,1);
+    document.getElementById('speed').textContent=(sp>=10?Math.round(sp):sp.toFixed(1))+'× faster';
+    var m=document.getElementById('simMsg');
+    if(sp<1.2) m.textContent='Almost no difference: the work is limited by the 8 cores, not by threads. This is CPU-bound work, and virtual threads don\'t help it.';
+    else if(cpu>=b) m.textContent='Some gain, but CPU is becoming the bottleneck. More waiting per task means a bigger advantage.';
+    else m.textContent='The fixed pool is limited by its thread count: most of its threads are just waiting. Virtual threads overlap all the waiting.';
+  }
+  [N,B,C,P].forEach(function(x){x.addEventListener('input',upd);});
+  document.getElementById('ioPreset').addEventListener('click',function(){N.value=10000;B.value=500;C.value=1;P.value=200;upd();});
+  document.getElementById('cpuPreset').addEventListener('click',function(){N.value=10000;B.value=0;C.value=50;P.value=8;upd();});
+  upd();
+})();
+
+// ---------- 6 pinning ----------
+(function(){
+  var g=document.getElementById('pingrid');
+  function chip(x,cls){return '<span class="vt '+cls+'">'+x+'</span>';}
+  function render(jdk){
+    var html='<div class="h"></div><div class="h">0–200 ms</div><div class="h">200–400 ms</div><div class="h">400 ms +</div>';
+    for(var c=1;c<=4;c++){
+      html+='<div class="h">carrier '+c+'</div>';
+      if(jdk==='21'){
+        var a= c<=4 ? chip('R'+c,'pinned') : '';
+        var b= c<=2 ? chip('R'+(c+4),'pinned') : (c===3? chip('health','') : '');
+        html+='<div class="cell">'+a+'</div><div class="cell">'+b+'</div><div class="cell"></div>';
+      } else {
+        var first = c===1 ? chip('R1–R6','parked')+' '+chip('health','') : '';
+        html+='<div class="cell">'+first+'</div><div class="cell"></div><div class="cell"></div>';
+      }
+    }
+    g.innerHTML=html;
+    var m=document.getElementById('pinMsg');
+    if(jdk==='21') m.innerHTML='<b>JDK 21–23:</b> R1–R4 block inside synchronized and are <b>pinned</b> (red): all four carriers are stuck doing nothing for 200 ms. R5, R6 and the health check wait for a carrier. The batch takes about 400 ms and the health check answers late. With more requests than carriers, a health endpoint times out and the instance looks dead.';
+    else m.innerHTML='<b>JDK 24/25:</b> each request still holds its own monitor, but blocking inside synchronized now <b>unmounts</b> the virtual thread (dashed = parked on the heap). All six wait at the same time, carriers stay free, the health check answers immediately, and the batch takes about 200 ms.';
+  }
+  document.querySelectorAll('#pinning .pick').forEach(function(b){
+    b.addEventListener('click',function(){
+      document.querySelectorAll('#pinning .pick').forEach(function(x){x.setAttribute('aria-pressed','false');});
+      b.setAttribute('aria-pressed','true'); render(b.dataset.jdk);
+    });
+  });
+  render('21');
+})();
+
+// ---------- 10 quiz ----------
+(function(){
+  var Q=[
+    ['Which workload gains the most from switching to virtual threads?',['Image resizing that uses 100% CPU per request','A REST service that waits ~300 ms on a database per request','A batch job running one big matrix multiplication'],1,'Virtual threads make waiting cheap. CPU-bound work has nothing to overlap.'],
+    ['How many carrier threads does the default scheduler use?',['One per virtual thread','A fixed 200, like Tomcat','By default, one per available CPU core'],2,'The default ForkJoinPool\'s parallelism equals the number of available processors (tunable with jdk.virtualThreadScheduler.parallelism).'],
+    ['A virtual thread calls httpClient.send() and waits. What happens to its carrier?',['It blocks until the response arrives','It is freed to run other virtual threads while the stack is kept on the heap','It is destroyed and a new OS thread is created later'],1,'This is unmounting: frames go to the heap and the carrier returns to the pool.'],
+    ['On JDK 21, what does blocking I/O inside a synchronized block do?',['Pins the virtual thread to its carrier','Throws an exception','Nothing special'],0,'Before JEP 491 (JDK 24), monitors were tied to the carrier, so the virtual thread could not unmount.'],
+    ['Which still pins a virtual thread on JDK 25?',['Blocking inside synchronized','Blocking while a native (JNI) frame is on the stack','Thread.sleep in plain code'],1,'JEP 491 fixed monitors only. Native frames and class initialization still pin.'],
+    ['You must call a fragile partner API with at most 20 concurrent calls. Best approach with virtual threads?',['A fixed pool of 20 virtual threads','A Semaphore with 20 permits around the call','Thread.sleep between calls'],1,'Limit the resource, not the threads. Don\'t pool virtual threads.'],
+    ['What is the main JFR event for detecting pinning?',['jdk.ThreadSleep','jdk.VirtualThreadPinned','jdk.GarbageCollection'],1,'jdk.VirtualThreadPinned is on by default with a 20 ms threshold.'],
+    ['Which statement about ScopedValue in Java 25 is true?',['It is final, immutable within its scope, and unbound automatically when the scope ends','It is a preview API that needs --enable-preview','It is a mutable replacement for ThreadLocal.set()'],0,'JEP 506 finalized ScopedValue in Java 25.'],
+    ['Using Little\'s Law: 1,000 requests/s, each taking 500 ms. How many requests are in flight?',['2','500','2,000'],1,'L = λ × W = 1,000 × 0.5 = 500.'],
+    ['Your test asserts that 10,000 tasks sleeping 200 ms finish in under 210 ms. What is wrong with it?',['Nothing, it is precise','It will be flaky on slow CI; assert an order of magnitude (for example under 2 s) instead','It should use Thread.yield()'],1,'Assert the property (they overlap), with a generous bound that a slow runner still meets.']
+  ];
+  var box=document.getElementById('quizBox'), score=0, done=0;
+  Q.forEach(function(q,qi){
+    var d=document.createElement('div'); d.className='q';
+    d.innerHTML='<p class="qt">'+(qi+1)+'. '+q[0]+'</p><div class="opts"></div><p class="why">'+q[3]+'</p>';
+    var o=d.querySelector('.opts');
+    q[1].forEach(function(t,oi){
+      var b=document.createElement('button'); b.type='button'; b.textContent=t;
+      b.addEventListener('click',function(){
+        if(d.classList.contains('answered')) return;
+        d.classList.add('answered'); done++;
+        if(oi===q[2]){b.classList.add('right');score++;} else {b.classList.add('wrong'); o.children[q[2]].classList.add('right');}
+        document.getElementById('score').textContent='Score: '+score+' / '+Q.length+(done===Q.length?(score>=8?' · ready for Lab #02':' · reread chapters 4–7, then retry'):'');
+      });
+      o.appendChild(b);
+    });
+    box.appendChild(d);
+  });
+})();
+</script>
+</body>
+</html>
